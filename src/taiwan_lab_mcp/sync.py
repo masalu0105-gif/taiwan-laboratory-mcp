@@ -3,14 +3,21 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 from uuid import uuid4
 
 from .canonical import canonical_json_bytes, sha256_bytes
 from .fetch import FetchedArtifact, FetchError
-from .importers.nhi import NHI_COLUMNS, NHIImportError, NHIParseResult, parse_nhi_csv
+from .importers.nhi import (
+    NHI_COLUMNS,
+    NHI_PARSER_VERSION,
+    NHIImportError,
+    NHIParsedRow,
+    NHIParseResult,
+    parse_nhi_csv,
+)
 from .nhi_source import (
     fetch_nhi_source,
     nhi_discovery_metadata_sha256,
@@ -188,7 +195,7 @@ def _base_report(
         "artifact_hashes": artifact_hashes,
         "raw_fetch_record_data_root_relative_path": raw_fetch_record_relative_path,
         "transform": {
-            "parser_version": "nhi-csv-v1",
+            "parser_version": NHI_PARSER_VERSION,
             "schema_version": "nhi-7-v1",
             "normalization_version": "text-v1",
         },
@@ -435,47 +442,67 @@ def _exceeds_ten_percent(before: int, after: int) -> bool:
     return abs(after - before) * 10 > before
 
 
-def _nhi_upstream_diff(serving_payload: bytes, candidate_payload: bytes) -> tuple[dict, dict, dict]:
-    serving_parsed = parse_nhi_csv(serving_payload)
-    candidate_parsed = parse_nhi_csv(candidate_payload)
-    serving_rows = {row.code_normalized: row for row in serving_parsed.rows}
-    candidate_rows = {row.code_normalized: row for row in candidate_parsed.rows}
-    added = sorted(
-        candidate_rows[key].code_raw for key in candidate_rows.keys() - serving_rows.keys()
-    )
-    removed = sorted(
-        serving_rows[key].code_raw for key in serving_rows.keys() - candidate_rows.keys()
-    )
-    changed = []
-    for key in sorted(
-        serving_rows.keys() & candidate_rows.keys(), key=lambda k: candidate_rows[k].code_raw
-    ):
-        old_values = _raw_values(serving_rows[key])
-        new_values = _raw_values(candidate_rows[key])
-        fields = [name for name, old, new in zip(NHI_COLUMNS, old_values, new_values) if old != new]
+def _period_snapshot(row: NHIParsedRow) -> dict:
+    return {
+        "code": row.code_raw,
+        "code_normalized": row.code_normalized,
+        "effective_start_raw": row.effective_start_raw,
+        "effective_end_raw": row.effective_end_raw,
+        "points_raw": row.points_raw,
+        "source_row_sha256": row.source_row_sha256,
+        "raw_fields": dict(zip(NHI_COLUMNS, _raw_values(row))),
+    }
+
+
+def _nhi_upstream_diff(serving_payload: bytes, candidate_payload: bytes) -> dict:
+    def index(payload):
+        periods = {}
+        codes = {}
+        for row in parse_nhi_csv(payload).rows:
+            # The parser rejects overlapping periods, including identical start dates.
+            periods[row.code_normalized, row.effective_start] = row
+            codes.setdefault(row.code_normalized, set()).add(row.code_raw)
+        return periods, {code: min(raw) for code, raw in codes.items()}
+
+    serving, old_codes = index(serving_payload)
+    candidate, new_codes = index(candidate_payload)
+    added = sorted(candidate.keys() - serving.keys())
+    removed = sorted(serving.keys() - candidate.keys())
+    changed_periods = []
+    changed_fields = {}
+    for key in sorted(serving.keys() & candidate.keys()):
+        before, after = serving[key], candidate[key]
+        fields = [field for field, old, new in zip(NHI_COLUMNS, _raw_values(before), _raw_values(after))
+                  if old != new]
         if fields:
-            changed.append({"code": candidate_rows[key].code_raw, "fields": fields})
-    diff = {
-        "added_codes": added,
-        "removed_codes": removed,
-        "changed": changed,
-        "row_counts": {
-            "serving": len(serving_parsed.rows),
-            "candidate": len(candidate_parsed.rows),
-        },
-        "unique_code_counts": {"serving": len(serving_rows), "candidate": len(candidate_rows)},
+            changed_periods.append({
+                "before": _period_snapshot(before), "after": _period_snapshot(after), "fields": fields,
+            })
+            changed_fields.setdefault(key[0], set()).update(fields)
+
+    # Keep the original code-level summary useful to readers of older diffs.
+    surviving_codes = old_codes.keys() & new_codes.keys()
+    for code, _ in added + removed:
+        if code in surviving_codes:
+            changed_fields.setdefault(code, set()).add("生效起日")
+
+    return {
+        "added_codes": sorted(new_codes[k] for k in new_codes.keys() - old_codes.keys()),
+        "removed_codes": sorted(old_codes[k] for k in old_codes.keys() - new_codes.keys()),
+        "changed": [
+            {"code": new_codes[k], "fields": [f for f in NHI_COLUMNS if f in changed_fields[k]]}
+            for k in sorted(changed_fields, key=new_codes.__getitem__)
+        ],
+        "added_periods": [_period_snapshot(candidate[key]) for key in added],
+        "removed_periods": [_period_snapshot(serving[key]) for key in removed],
+        "changed_periods": changed_periods,
+        "row_counts": {"serving": len(serving), "candidate": len(candidate)},
+        "unique_code_counts": {"serving": len(old_codes), "candidate": len(new_codes)},
         "review_gate": {
-            "row_count_change_exceeds_10_percent": _exceeds_ten_percent(
-                len(serving_parsed.rows), len(candidate_parsed.rows)
-            ),
-            "unique_code_change_exceeds_10_percent": _exceeds_ten_percent(
-                len(serving_rows), len(candidate_rows)
-            ),
+            "row_count_change_exceeds_10_percent": _exceeds_ten_percent(len(serving), len(candidate)),
+            "unique_code_change_exceeds_10_percent": _exceeds_ten_percent(len(old_codes), len(new_codes)),
         },
     }
-    by_raw_code_serving = {row.code_raw: row for row in serving_parsed.rows}
-    by_raw_code_candidate = {row.code_raw: row for row in candidate_parsed.rows}
-    return diff, by_raw_code_serving, by_raw_code_candidate
 
 
 def _short(value: str, limit: int = 120) -> str:
@@ -485,64 +512,47 @@ def _short(value: str, limit: int = 120) -> str:
     return text if len(text) <= limit else text[:limit] + "…"
 
 
-def _diff_summary_markdown(
-    diff: dict, serving_rows: dict, candidate_rows: dict, *, checked_at: str, serving_id: str
-) -> str:
+def _diff_summary_markdown(diff: dict, *, checked_at: str, serving_id: str) -> str:
     gate = diff["review_gate"]
+    checked_local = datetime.fromisoformat(checked_at.replace("Z", "+00:00")).astimezone(
+        timezone(timedelta(hours=8))
+    )
     lines = [
         "# 健保支付標準表：上游有新版",
         "",
-        f"- 檢查時間（UTC）：{checked_at}",
+        f"- 台北檢查時間 {checked_local:%Y-%m-%d %H:%M:%S}（UTC+08:00）",
         f"- 目前 MCP 服務中的版本：`{serving_id}`",
         f"- 筆數：服務中 {diff['row_counts']['serving']:,} 筆 → 新版 {diff['row_counts']['candidate']:,} 筆",
-        f"- 新增 {len(diff['added_codes'])} 筆、刪除 {len(diff['removed_codes'])} 筆、內容有改 {len(diff['changed'])} 筆",
+        f"- 代碼：新增 {len(diff['added_codes'])} 個、刪除 {len(diff['removed_codes'])} 個",
         "- 筆數變動超過 10%：" + ("是" if gate["row_count_change_exceeds_10_percent"] else "否"),
-        "- 代碼數變動超過 10%："
-        + ("是" if gate["unique_code_change_exceeds_10_percent"] else "否"),
+        "- 代碼數變動超過 10%：" + ("是" if gate["unique_code_change_exceeds_10_percent"] else "否"),
         "",
     ]
 
-    def section(title: str, codes: list[str], describe) -> None:
-        lines.extend([f"## {title}（{len(codes)} 筆）", ""])
-        if not codes:
-            lines.extend(["（無）", ""])
-            return
-        for code in codes[:_SUMMARY_LIST_LIMIT]:
-            lines.append(describe(code))
-        if len(codes) > _SUMMARY_LIST_LIMIT:
-            lines.append(f"- …另外 {len(codes) - _SUMMARY_LIST_LIMIT} 筆，完整清單見 diff.json")
+    def describe_period(row: dict) -> str:
+        return (
+            f"- `{row['code']}` {_short(row['raw_fields']['中文項目名稱'], 60)}"
+            f"｜{row['effective_start_raw']} 至 {row['effective_end_raw']}｜{row['points_raw']} 點"
+        )
+
+    for title, key in (("新增的給付期間", "added_periods"), ("刪除的給付期間", "removed_periods"),
+                       ("內容有改的給付期間", "changed_periods")):
+        entries = diff[key]
+        lines.extend([f"## {title}（{len(entries)} 筆）", ""])
+        for item in entries[:_SUMMARY_LIST_LIMIT]:
+            if key == "changed_periods":
+                old, new = item["before"]["raw_fields"], item["after"]["raw_fields"]
+                details = "；".join(
+                    f"{field}：{_short(old[field])} → {_short(new[field])}" for field in item["fields"]
+                )
+                lines.append(f"{describe_period(item['after'])}｜{details}")
+            else:
+                lines.append(describe_period(item))
+        if not entries:
+            lines.append("（無）")
+        if len(entries) > _SUMMARY_LIST_LIMIT:
+            lines.append(f"- …另外 {len(entries) - _SUMMARY_LIST_LIMIT} 筆，完整清單見 diff.json")
         lines.append("")
-
-    section(
-        "新增的代碼",
-        diff["added_codes"],
-        lambda code: (
-            f"- `{code}` {_short(candidate_rows[code].name_zh_raw, 60)}：{candidate_rows[code].points_raw} 點"
-        ),
-    )
-    section(
-        "刪除的代碼",
-        diff["removed_codes"],
-        lambda code: (
-            f"- `{code}` {_short(serving_rows[code].name_zh_raw, 60)}：{serving_rows[code].points_raw} 點"
-        ),
-    )
-    changed_by_code = {item["code"]: item["fields"] for item in diff["changed"]}
-
-    def describe_change(code: str) -> str:
-        old_row = next(
-            row
-            for row in serving_rows.values()
-            if row.code_normalized == candidate_rows[code].code_normalized
-        )
-        pairs = dict(zip(NHI_COLUMNS, zip(_raw_values(old_row), _raw_values(candidate_rows[code]))))
-        details = "；".join(
-            f"{field}：{_short(pairs[field][0])} → {_short(pairs[field][1])}"
-            for field in changed_by_code[code]
-        )
-        return f"- `{code}` {_short(candidate_rows[code].name_zh_raw, 60)}｜{details}"
-
-    section("內容有改的代碼", [item["code"] for item in diff["changed"]], describe_change)
     return "\n".join(lines)
 
 
@@ -619,7 +629,7 @@ def run_nhi_upstream_check(
         candidate_payload = _read_hashed_raw(
             data_root, artifact["data_root_relative_path"], artifact["sha256"]
         )
-        diff, serving_rows, candidate_rows = _nhi_upstream_diff(serving_payload, candidate_payload)
+        diff = _nhi_upstream_diff(serving_payload, candidate_payload)
         attempt_dir = PurePosixPath(report["report_data_root_relative_path"]).parent
         diff_relative = str(attempt_dir / "diff.json")
         summary_relative = str(attempt_dir / "diff-summary.md")
@@ -640,8 +650,6 @@ def run_nhi_upstream_check(
             data_root / PurePosixPath(summary_relative),
             _diff_summary_markdown(
                 diff,
-                serving_rows,
-                candidate_rows,
                 checked_at=report["completed_at"],
                 serving_id=serving["serving_id"],
             ).encode("utf-8"),

@@ -32,6 +32,7 @@ from ..rules.nhi import (
 )
 from ..util import search_normalize
 
+NHI_PARSER_VERSION = "nhi-csv-v2"
 NHI_COLUMNS = (
     "診療項目代碼",
     "健保支付點數",
@@ -136,7 +137,6 @@ def parse_nhi_csv(payload: bytes) -> NHIParseResult:
         raise NHIImportError("SCHEMA_HEADER_MISMATCH")
 
     rows: list[NHIParsedRow] = []
-    seen_codes: set[str] = set()
     try:
         for source_row_number, values in enumerate(reader, start=2):
             if not values or all(value == "" for value in values):
@@ -149,9 +149,6 @@ def parse_nhi_csv(payload: bytes) -> NHIParseResult:
             code_normalized = search_normalize(code_raw)
             if not code_raw.strip() or not code_normalized or not name_zh.strip():
                 raise NHIImportError("REQUIRED_VALUE_MISSING", f"source row {source_row_number}")
-            if code_normalized in seen_codes:
-                raise NHIImportError("DUPLICATE_LOGICAL_KEY", code_raw.strip())
-            seen_codes.add(code_normalized)
             if not _POINTS_RE.fullmatch(points_raw):
                 raise NHIImportError("POINTS_INVALID", f"source row {source_row_number}")
             start = _parse_date(start_raw, "effective_start")
@@ -185,6 +182,14 @@ def parse_nhi_csv(payload: bytes) -> NHIParseResult:
         raise NHIImportError("CSV_PARSE_ERROR") from exc
     if not rows:
         raise NHIImportError("ZERO_ROWS")
+    by_period = sorted(rows, key=lambda row: (row.code_normalized, row.effective_start))
+    for older, newer in zip(by_period, by_period[1:]):
+        if older.code_normalized == newer.code_normalized and older.effective_end >= newer.effective_start:
+            raise NHIImportError(
+                "DUPLICATE_LOGICAL_KEY",
+                f"{newer.code_raw}: overlapping periods in source rows "
+                f"{older.source_row_number}, {newer.source_row_number}",
+            )
     warnings = () if payload.startswith(b"\xef\xbb\xbf") else ("UTF8_BOM_ABSENT",)
     return NHIParseResult(rows=tuple(rows), warnings=warnings)
 
@@ -364,7 +369,7 @@ def _packaged_rule_bundles() -> tuple[bytes, bytes]:
 
 def _nhi_transform(scope_bundle_bytes: bytes, alias_bundle_bytes: bytes) -> dict[str, Any]:
     return {
-        "parser": {"version": "nhi-csv-v1", "bundle_sha256": sha256_json(list(NHI_COLUMNS))},
+        "parser": {"version": NHI_PARSER_VERSION, "bundle_sha256": sha256_json(list(NHI_COLUMNS))},
         "schema": {"version": "nhi-7-v1", "bundle_sha256": sha256_json(list(NHI_COLUMNS))},
         "normalization": {
             "version": "text-v1",
@@ -447,7 +452,9 @@ def _same_json_value(left: Any, right: Any) -> bool:
 
 def _golden_failure_codes(
     case: GoldenCaseV1,
-    rows_by_code: Mapping[str, dict[str, Any]],
+    rows_by_number: Mapping[int, dict[str, Any]],
+    known_codes: set[str],
+    warnings: list[str],
     *,
     artifact_id: str,
     raw_artifact_sha256: str,
@@ -474,9 +481,13 @@ def _golden_failure_codes(
     if not code or not search_normalize(code):
         codes.append("INPUT_UNSUPPORTED")
         return codes
-    row = rows_by_code.get(search_normalize(code))
-    if row is None:
+    normalized_code = search_normalize(code)
+    if normalized_code not in known_codes:
         codes.append("STATUS_MISMATCH")
+        return codes
+    row = rows_by_number.get(getattr(case.source_locator, "source_row_number", None))
+    if row is None or row["code_normalized"] != normalized_code:
+        codes.append("LOCATOR_MISMATCH")
         return codes
     if (
         case.source_locator.locator_type != "nhi_row"
@@ -489,7 +500,7 @@ def _golden_failure_codes(
         for field in sorted(set(case.expected_fields) & _GOLDEN_NHI_FIELDS)
         if not _same_json_value(case.expected_fields[field], row[field])
     )
-    if case.expected_warnings != _serving_warnings(rows_by_code.values()):
+    if case.expected_warnings != warnings:
         codes.append("WARNINGS_MISMATCH")
     return codes
 
@@ -514,17 +525,21 @@ def _golden_results(
     case_ids = [model.case_id for _, model in validated]
     if len(set(case_ids)) != len(case_ids):
         raise NHIImportError("GOLDEN_CASE_SCHEMA_INVALID", "duplicate case_id")
-    rows_by_code = {
-        row.code_normalized: _curated_row(
+    rows_by_number = {
+        row.source_row_number: _curated_row(
             row, scope_rules_by_code, unreviewed_in_scope=unreviewed_in_scope
         )
         for row in parsed.rows
     }
+    known_codes = {row.code_normalized for row in parsed.rows}
+    warnings = _serving_warnings(rows_by_number.values())
     results = []
     for raw_case, model in validated:
         failure_codes = _golden_failure_codes(
             model,
-            rows_by_code,
+            rows_by_number,
+            known_codes,
+            warnings,
             artifact_id=artifact_id,
             raw_artifact_sha256=raw_artifact_sha256,
             transform=transform,
@@ -742,7 +757,7 @@ def build_nhi_snapshot(
         ],
         "transform": {
             "application_build_sha256": application_build_hash,
-            "parser": {"version": "nhi-csv-v1", "bundle_sha256": sha256_json(list(NHI_COLUMNS))},
+            "parser": {"version": NHI_PARSER_VERSION, "bundle_sha256": sha256_json(list(NHI_COLUMNS))},
             "schema": {"version": "nhi-7-v1", "bundle_sha256": sha256_json(list(NHI_COLUMNS))},
             "normalization": {
                 "version": "text-v1",

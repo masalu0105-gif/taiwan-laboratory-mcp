@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import copy
 import json
+from collections import Counter, defaultdict
 from datetime import datetime
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
@@ -224,7 +225,8 @@ def prepare_nhi_review_packet(data_root: Path, *, output_dir: Path) -> dict[str,
     candidate_id = descriptor.get("latest_candidate_id")
     if descriptor.get("latest_candidate_status") != "review_pending" or not candidate_id:
         raise NHIReviewError("NO_PENDING_CANDIDATE")
-    if read_nhi_state(data_root).availability != "available":
+    serving_state = read_nhi_state(data_root)
+    if serving_state.availability != "available":
         raise NHIReviewError("SERVING_INTEGRITY_FAILURE")
     manifest, previous_cases = _serving_cases(data_root, descriptor)
 
@@ -234,12 +236,14 @@ def prepare_nhi_review_packet(data_root: Path, *, output_dir: Path) -> dict[str,
     parsed = parse_nhi_csv(payload)
     scope_rules = parse_scope_bundle(_packaged_rule_bundles()[0])
     scope_rules_by_code = {search_normalize(code): rule for code, rule in scope_rules.items()}
-    rows_by_code = {
-        row.code_normalized: _curated_row(row, scope_rules_by_code, unreviewed_in_scope=True)
-        for row in parsed.rows
-    }
+    rows = [_curated_row(row, scope_rules_by_code, unreviewed_in_scope=True) for row in parsed.rows]
+    rows_by_code = defaultdict(list)
+    for row in rows:
+        rows_by_code[row["code_normalized"]].append(row)
+    serving_starts = {row["source_row_sha256"]: row["effective_start"] for row in serving_state.rows}
+    serving_period_counts = Counter(row["code_normalized"] for row in serving_state.rows)
     raw_sha256 = sha256_bytes(payload)
-    candidate_warnings = _serving_warnings(rows_by_code.values())
+    candidate_warnings = _serving_warnings(rows)
     transform = active_nhi_transform()
     modified_at_raw = fetch_record["discovery"].get("official_modified_at_raw")
 
@@ -247,7 +251,13 @@ def prepare_nhi_review_packet(data_root: Path, *, output_dir: Path) -> dict[str,
     proposed_cases = []
     for previous in previous_cases:
         code = previous["input"].get("code", "")
-        row = rows_by_code.get(search_normalize(code))
+        key = search_normalize(code)
+        periods = rows_by_code[key]
+        if len(periods) == 1 and serving_period_counts[key] == 1:
+            row = periods[0]
+        else:
+            previous_start = serving_starts[previous["source_row_sha256"]]
+            row = next((period for period in periods if period["effective_start"] == previous_start), None)
         if row is None:
             comparisons.append(
                 {"case_id": previous["case_id"], "code": code, "status": "missing", "changes": []}

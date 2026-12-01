@@ -73,6 +73,37 @@ def _golden_payload() -> bytes:
     return ("\ufeff" + ",".join(NHI_COLUMNS) + "\r\n" + "\r\n".join(rows) + "\r\n").encode("utf-8")
 
 
+def test_nhi_normalized_periods_keep_each_source_row_and_bind_its_golden_case():
+    from taiwan_lab_mcp.importers.nhi import evaluate_nhi_golden_cases
+
+    payload = _payload(
+        "ＰＥＲ,7,20270101,29101231,,未來期,新備註\nper,0,20260101,20261231,,前一期,舊備註"
+    )
+    rows = parse_nhi_csv(payload).rows
+    assert [(r.source_row_number, r.code_raw, r.points_raw) for r in rows] == [
+        (2, "ＰＥＲ", "7"), (3, "per", "0"),
+    ]
+    cases = [
+        _synthetic_case(payload, f"PER-{r.source_row_number}", r.code_raw, {"points": r.points})
+        for r in rows
+    ]
+    assert all(case["evaluation_status"] == "passed" for case in evaluate_nhi_golden_cases(payload, cases))
+    cases[0]["source_locator"]["source_row_number"] = 3
+    assert "LOCATOR_MISMATCH" in evaluate_nhi_golden_cases(payload, cases)[0]["failure_codes"]
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "error"),
+    [("20261231", "29101231", "DUPLICATE_LOGICAL_KEY"), ("20270230", "29101231", "DATE_INVALID"),
+     ("20270102", "20270101", "DATE_RANGE_INVALID")],
+)
+def test_nhi_second_period_blocks_overlap_or_invalid_period(start, end, error):
+    with pytest.raises(NHIImportError, match=error):
+        parse_nhi_csv(_payload(
+            f"PER,0,20260101,20261231,,第一期,\nper,5,{start},{end},,第二期,"
+        ))
+
+
 def _synthetic_case(
     payload: bytes, case_id: str, code: str, expected_fields: dict, **overrides
 ) -> dict:

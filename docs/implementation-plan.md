@@ -10,7 +10,7 @@
 
 - packaged `public-contract-v1.json` 已成為 22 個 operation、request／response schema、enum、safety、payload 與 locator 的 machine-readable source of truth；實際 `list_tools` 與 response schema equality 已在 source 與 installed wheel 驗證。
 - 共用 snapshot／manifest／provenance、sample／`official_snapshot` 隔離、SQLite read-only、audit subject digest、lock／CAS／rollback／recover-current 與 fail-closed runtime 已實作。
-- NHI 7 欄 CSV importer、current exact lookup、搜尋／分頁、duplicate-code block、`as_of` historical rejection 及 `coverage_status=review_incomplete` 已實作。
+- NHI 7 欄 CSV importer、當期代碼查詢、搜尋／分頁、同碼效期重疊擋版、`as_of` historical rejection 及 `coverage_status=review_incomplete` 已實作。
 - NHI offline candidate 與明確 opt-in 的 metadata→CSV discovery／fetch path 已實作；兩者都停在 candidate／validation report，不自動 publish。正式 source、scope、owner 與 qualification 仍不得由這些 synthetic／offline evidence 推定。
 - strict v1 acceptance report writer 已實作：release evidence 只能由 caller 提供實際 node／hash／evidence 後寫入，並對 pass gate、path containment、內容雜湊與 immutable bytes 做 fail-closed 驗證；canonical domain nodes 與正式 release evidence 仍未全部建立。
 
@@ -141,7 +141,8 @@ MCP runtime：唯讀查詢最後一次通過驗證的 snapshot
 #### 驗證
 
 - 代碼非空、支付點數型別正確、起日不得晚於迄日。
-- 當前 snapshot 若出現重複代碼，視為 schema／語義變更並 block pending review，不能自動去重。
+- 同一正規化代碼可有多段互不重疊的生效期間。保留每列七欄原文、列號與 hash。任兩段期間重疊（含共同端點）或日期無法解析時，整批擋版。
+- 官方快照的當期點數、備註與搜尋均依查詢當下的台北日期取唯一有效列。沒有當期列時回空結果，不能以最近一期或未來一期遞補。
 - `get_points` 只有 `as_of=null` 才查詢現行 snapshot；合法非空日期固定回 `historical_query_unsupported`，錯誤型別、空字串、格式錯誤或無效日期回 `invalid_request`。
 - 空結果只能表示本 snapshot 未命中，不能回覆「健保不給付」。
 
@@ -221,7 +222,7 @@ package version 仍是 `0.1.1`，但目前 worktree 已有可執行的雙模式 
 - 下載：timeout、非預期 MIME、空檔、截斷檔、HTTP 錯誤與 URL 變更。
 - 安全：ZIP 路徑穿越、解壓大小限制、檔案數限制及不支援格式。
 - Schema：缺欄、改名、重複欄、編碼及日期錯誤。
-- 領域：NHI 當期重複 code 整批 block、`as_of` 明確 unsupported；TFDA 註銷與效期依 PRD truth table 分欄；CDC 方法／檢體關係不可交叉污染。
+- 領域：NHI 同碼期間重疊整批 block、`as_of` 明確 unsupported；TFDA 註銷與效期依 PRD truth table 分欄；CDC 方法／檢體關係不可交叉污染。
 - 發布：驗證失敗不改 current manifest；更新採原子替換；runtime 不讀 staged 或 quarantine。
 - MCP：tool discovery、三領域正式查詢、空結果、stale 狀態及 provenance 完整性。
 

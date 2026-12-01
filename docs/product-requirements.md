@@ -101,6 +101,8 @@ P1.1 的核心價值是「縮短找到官方資料並核對原文的時間」。
 
 NHI `get_points` validation precedence 固定如下：先驗證所有參數；`code` wrong type／空字串，或 `as_of` wrong type／空字串／不是嚴格 `YYYY-MM-DD`／不是有效 Gregorian calendar date，回 `invalid_request`、0 items。參數合法且 `as_of` 非 null 時，在 source availability 與 code lookup 前回 `historical_query_unsupported`、`historical_truth_supported=false`、0 items。只有 `as_of=null` 才依序處理 source availability，再做 exact-code lookup並回 `ok|not_found`。
 
+健保正式快照保存 CSV 每個原始期別。點數、備註和搜尋在查詢時依 `Asia/Taipei` 當日篩選，生效起日及迄日都算有效。沒有當期列時回空結果。若同一正規化代碼的日期重疊或無法解析，整批候選保留待核對。
+
 NHI alias 只有在版本化 registry 中狀態為 `approved` 才能影響正式搜尋。每筆 alias 必須保存 alias 原文、對應 code、來源類型、來源 URL／locator、rule version、reviewer、reviewed_at 與 collision disposition；未核准 alias 不參與查詢。正規化僅採 Unicode NFKC、casefold、外圍 trim 與連續空白壓縮，原始名稱不被覆寫。排序固定為 exact code、exact official name／approved alias、prefix、substring，再依 code 與 `source_row_sha256`；回 `total_matches`、`returned_count`、`limit`、`offset` 與 `truncated`。
 
 ## 6. 功能需求與 acceptance criteria

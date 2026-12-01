@@ -170,10 +170,10 @@ def distribution_identity(monkeypatch):
     )
 
 
-def _serve_official(data_root):
+def _serve_official(data_root, rows=None):
     from taiwan_lab_mcp.importers.nhi import build_official_nhi_snapshot
 
-    payload = _csv(_rows())
+    payload = _csv(_rows() if rows is None else rows)
     raw_revision_id = _write_raw_revision(data_root, payload)
     return build_official_nhi_snapshot(
         data_root,
@@ -349,6 +349,39 @@ def test_review_packet_rebinds_expected_warnings_to_candidate_scope_coverage(
     unchanged_points = next(item for item in packet["case_comparisons"] if item["code"] == "90001C")
     # Official builds already served unreviewed codes as lab items, so nothing changes.
     assert unchanged_points["changes"] == []
+
+
+def test_review_packet_binds_previous_row_to_same_start_when_code_gains_future_period(tmp_path, distribution_identity):
+    from taiwan_lab_mcp.nhi_review import prepare_nhi_review_packet
+
+    data = tmp_path / "data"
+    _serve_official(data)
+    rows = _rows()
+    rows[0] = rows[0].replace("29101231", "20261231")
+    rows.append("90001C,99,20270101,29101231,Future,合成新期,")
+    assert _check(data, rows)["result"] == "changed"
+    packet = prepare_nhi_review_packet(data, output_dir=tmp_path / "review")
+    cases = json.loads(Path(packet["packet_path"]).read_bytes())["proposed_cases"]
+    selected = next(case for case in cases if case["input"]["code"] == "90001C")
+    assert selected["source_locator"]["source_row_number"] == 2
+    assert selected["expected_fields"]["points"] == 10
+
+
+def test_review_packet_marks_removed_period_missing_when_later_period_survives(tmp_path, distribution_identity):
+    from taiwan_lab_mcp.nhi_review import prepare_nhi_review_packet
+
+    data = tmp_path / "data"
+    rows = _rows()
+    rows[0] = rows[0].replace("29101231", "20261231")
+    rows.append("90001C,99,20270101,29101231,Future,合成新期,")
+    _serve_official(data, rows)
+    assert _check(data, rows[1:])["result"] == "changed"
+    summary = prepare_nhi_review_packet(data, output_dir=tmp_path / "review")
+    packet = json.loads(Path(summary["packet_path"]).read_bytes())
+    assert summary["case_counts"]["missing"] == 1
+    remaining = [c for c in packet["proposed_cases"] if c["input"]["code"] == "90001C"]
+    assert len(remaining) == 1
+    assert remaining[0]["expected_fields"]["points"] == 99
 
 
 def test_review_packet_reports_golden_codes_missing_from_candidate(tmp_path, distribution_identity):
