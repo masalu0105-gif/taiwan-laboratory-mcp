@@ -264,7 +264,7 @@ src/taiwan_lab_mcp/contracts/
 
 | 來源 | row identity | group / logical key |
 | --- | --- | --- |
-| NHI | 7 個原始欄位的 canonical hash | `code_normalized`；重複 code 必須 block review |
+| NHI | 7 個原始欄位的 canonical hash | 依 `code_normalized`、`effective_start` 比對期別，起迄日含當日，同碼期間重疊或無效即擋版 |
 | TFDA | 34 個原始欄位的 canonical hash | 許可／登錄字號只作 group key；製造關係不去重 |
 | CDC PDF | 文件 hash + table section + PDF page + row bbox + raw cells 的 hash | 疾病、檢體、目的、時間、方法等組合只供跨版 diff，不宣稱穩定官方 ID |
 | CDC ODS | 展開合法 merge span 後 12 個原始欄位的 canonical hash | 證號只作 group key；疾病／目的／方法子列保留 |

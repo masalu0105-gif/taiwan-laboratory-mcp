@@ -149,7 +149,10 @@ def test_new_codes_without_a_scope_decision_count_as_lab_items(tmp_path, distrib
     from taiwan_lab_mcp.adapters.nhi import NHIAdapter
 
     build_nhi_snapshot(_csv(BASE), tmp_path)
-    new_rows = BASE[:-1] + ["99999Z,100,20260901,29101231,,新增合成項目,"]
+    new_rows = BASE[:-1] + [
+        "99999Z,100,20260901,29101231,,新增合成項目,",
+        "99999z,50,20240101,20260831,,先前期別,",
+    ]
     summary = _auto(tmp_path, new_rows)
     assert summary["result"] == "published"
     assert summary["new_codes_without_scope"] == ["99999Z"]

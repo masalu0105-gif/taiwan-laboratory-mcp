@@ -319,12 +319,15 @@ def run_nhi_auto_update(
         candidate_payload = (data_root / PurePosixPath(candidate_relative)).read_bytes()
         scope_bundle_bytes, _ = _packaged_rule_bundles()
         scopes = _scope_statuses(scope_bundle_bytes)
-        serving_codes = {_normalize(values[0]) for _, values in _independent_rows(serving_payload)}
-        summary["new_codes_without_scope"] = [
-            values[0]
-            for _, values in _independent_rows(candidate_payload)
-            if _normalize(values[0]) not in serving_codes and _normalize(values[0]) not in scopes
-        ]
+        known_codes = set(scopes)
+        known_codes.update(
+            _normalize(values[0]) for _, values in _independent_rows(serving_payload)
+        )
+        for _, values in _independent_rows(candidate_payload):
+            key = _normalize(values[0])
+            if key not in known_codes:
+                summary["new_codes_without_scope"].append(values[0])
+                known_codes.add(key)
         reasons = nhi_drift_block_reasons(serving_payload, candidate_payload)
         if reasons:
             summary.update(result="blocked", block_reasons=reasons)

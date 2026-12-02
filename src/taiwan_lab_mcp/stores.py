@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -366,9 +366,21 @@ def _validate_check_record(
 
 
 def read_nhi_state(
-    data_root: Path, *, clock: Callable[[], datetime] | None = None
+    data_root: Path, *, clock: Callable[[], datetime] | None = None, current_only: bool = False
 ) -> OfficialState:
-    return _read_nhi_state(data_root, _now(clock))
+    now = _now(clock)
+    state = _read_nhi_state(data_root, now)
+    if not current_only or state.availability != "available":
+        return state
+
+    # Validate and retain the full snapshot for review. Only public queries select today's rows.
+    today = now.astimezone(_TAIPEI).date().isoformat()
+    active = tuple(
+        row for row in state.rows if row["effective_start"] <= today <= row["effective_end"]
+    )
+    if len({row["code_normalized"] for row in active}) != len(active):
+        return _unavailable("serving_integrity_failure")
+    return replace(state, rows=active)
 
 
 def _read_serving(

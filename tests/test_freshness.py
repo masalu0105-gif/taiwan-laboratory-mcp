@@ -351,6 +351,51 @@ def test_upstream_check_same_file_records_success_without_candidate(tmp_path, mo
     assert result.source_status.stale is False
 
 
+def test_period_diff_keeps_all_official_periods_and_unique_code_counts():
+    from taiwan_lab_mcp.sync import _diff_summary_markdown, _nhi_upstream_diff
+
+    old_rows = [
+        "09006C,010,20240101,20241231,,項目,移除期",
+        "09006C,020,20250101,20251231,,項目,第二期",
+        "09006C,030,20260101,29101231,,項目,第三期",
+    ]
+    new_rows = [
+        "09006C,040,20260701,29101231,,項目,新增期",
+        "09006C,021,20250101,20251231,,項目,第二期",
+        "09006C,031,20260101,20260630,,項目,第三期",
+    ]
+    diff = _nhi_upstream_diff(_csv(old_rows), _csv(new_rows))
+    assert diff["added_codes"] == diff["removed_codes"] == []
+    assert diff["unique_code_counts"] == {"serving": 1, "candidate": 1}
+    assert diff["row_counts"] == {"serving": 3, "candidate": 3}
+    assert [r["points_raw"] for r in diff["added_periods"]] == ["040"]
+    assert [r["points_raw"] for r in diff["removed_periods"]] == ["010"]
+    changes = diff["changed_periods"]
+    assert [
+        (r["after"]["effective_start_raw"], r["before"]["points_raw"], r["after"]["points_raw"])
+        for r in changes
+    ] == [("20250101", "020", "021"), ("20260101", "030", "031")]
+    assert changes[1]["fields"] == ["健保支付點數", "生效迄日"]
+    assert changes[1]["before"]["source_row_sha256"] != changes[1]["after"]["source_row_sha256"]
+    assert diff["changed"] == [
+        {"code": "09006C", "fields": ["健保支付點數", "生效起日", "生效迄日"]}
+    ]
+    markdown = _diff_summary_markdown(diff, checked_at="2026-12-01T16:15:00Z", serving_id="old")
+    assert "2026-12-02 00:15:00" in markdown
+    for text in (
+        "20260701 至 29101231｜040 點",
+        "20240101 至 20241231｜010 點",
+        "020 → 021",
+        "030 → 031",
+        "29101231 → 20260630",
+    ):
+        assert text in markdown
+    reordered = _nhi_upstream_diff(_csv(old_rows), _csv(list(reversed(old_rows))))
+    assert all(
+        not reordered[key] for key in ("added_periods", "removed_periods", "changed_periods")
+    )
+
+
 def test_upstream_check_changed_file_keeps_serving_and_reports_diff(tmp_path, monkeypatch):
     from taiwan_lab_mcp.adapters.nhi import NHIAdapter
 
