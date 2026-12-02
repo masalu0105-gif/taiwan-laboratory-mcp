@@ -240,7 +240,9 @@ def prepare_nhi_review_packet(data_root: Path, *, output_dir: Path) -> dict[str,
     rows_by_code = defaultdict(list)
     for row in rows:
         rows_by_code[row["code_normalized"]].append(row)
-    serving_starts = {row["source_row_sha256"]: row["effective_start"] for row in serving_state.rows}
+    serving_starts = {
+        row["source_row_sha256"]: row["effective_start"] for row in serving_state.rows
+    }
     serving_period_counts = Counter(row["code_normalized"] for row in serving_state.rows)
     raw_sha256 = sha256_bytes(payload)
     candidate_warnings = _serving_warnings(rows)
@@ -257,7 +259,9 @@ def prepare_nhi_review_packet(data_root: Path, *, output_dir: Path) -> dict[str,
             row = periods[0]
         else:
             previous_start = serving_starts[previous["source_row_sha256"]]
-            row = next((period for period in periods if period["effective_start"] == previous_start), None)
+            row = next(
+                (period for period in periods if period["effective_start"] == previous_start), None
+            )
         if row is None:
             comparisons.append(
                 {"case_id": previous["case_id"], "code": code, "status": "missing", "changes": []}

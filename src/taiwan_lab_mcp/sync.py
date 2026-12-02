@@ -472,12 +472,19 @@ def _nhi_upstream_diff(serving_payload: bytes, candidate_payload: bytes) -> dict
     changed_fields = {}
     for key in sorted(serving.keys() & candidate.keys()):
         before, after = serving[key], candidate[key]
-        fields = [field for field, old, new in zip(NHI_COLUMNS, _raw_values(before), _raw_values(after))
-                  if old != new]
+        fields = [
+            field
+            for field, old, new in zip(NHI_COLUMNS, _raw_values(before), _raw_values(after))
+            if old != new
+        ]
         if fields:
-            changed_periods.append({
-                "before": _period_snapshot(before), "after": _period_snapshot(after), "fields": fields,
-            })
+            changed_periods.append(
+                {
+                    "before": _period_snapshot(before),
+                    "after": _period_snapshot(after),
+                    "fields": fields,
+                }
+            )
             changed_fields.setdefault(key[0], set()).update(fields)
 
     # Keep the original code-level summary useful to readers of older diffs.
@@ -499,8 +506,12 @@ def _nhi_upstream_diff(serving_payload: bytes, candidate_payload: bytes) -> dict
         "row_counts": {"serving": len(serving), "candidate": len(candidate)},
         "unique_code_counts": {"serving": len(old_codes), "candidate": len(new_codes)},
         "review_gate": {
-            "row_count_change_exceeds_10_percent": _exceeds_ten_percent(len(serving), len(candidate)),
-            "unique_code_change_exceeds_10_percent": _exceeds_ten_percent(len(old_codes), len(new_codes)),
+            "row_count_change_exceeds_10_percent": _exceeds_ten_percent(
+                len(serving), len(candidate)
+            ),
+            "unique_code_change_exceeds_10_percent": _exceeds_ten_percent(
+                len(old_codes), len(new_codes)
+            ),
         },
     }
 
@@ -525,7 +536,8 @@ def _diff_summary_markdown(diff: dict, *, checked_at: str, serving_id: str) -> s
         f"- 筆數：服務中 {diff['row_counts']['serving']:,} 筆 → 新版 {diff['row_counts']['candidate']:,} 筆",
         f"- 代碼：新增 {len(diff['added_codes'])} 個、刪除 {len(diff['removed_codes'])} 個",
         "- 筆數變動超過 10%：" + ("是" if gate["row_count_change_exceeds_10_percent"] else "否"),
-        "- 代碼數變動超過 10%：" + ("是" if gate["unique_code_change_exceeds_10_percent"] else "否"),
+        "- 代碼數變動超過 10%："
+        + ("是" if gate["unique_code_change_exceeds_10_percent"] else "否"),
         "",
     ]
 
@@ -535,15 +547,19 @@ def _diff_summary_markdown(diff: dict, *, checked_at: str, serving_id: str) -> s
             f"｜{row['effective_start_raw']} 至 {row['effective_end_raw']}｜{row['points_raw']} 點"
         )
 
-    for title, key in (("新增的給付期間", "added_periods"), ("刪除的給付期間", "removed_periods"),
-                       ("內容有改的給付期間", "changed_periods")):
+    for title, key in (
+        ("新增的給付期間", "added_periods"),
+        ("刪除的給付期間", "removed_periods"),
+        ("內容有改的給付期間", "changed_periods"),
+    ):
         entries = diff[key]
         lines.extend([f"## {title}（{len(entries)} 筆）", ""])
         for item in entries[:_SUMMARY_LIST_LIMIT]:
             if key == "changed_periods":
                 old, new = item["before"]["raw_fields"], item["after"]["raw_fields"]
                 details = "；".join(
-                    f"{field}：{_short(old[field])} → {_short(new[field])}" for field in item["fields"]
+                    f"{field}：{_short(old[field])} → {_short(new[field])}"
+                    for field in item["fields"]
                 )
                 lines.append(f"{describe_period(item['after'])}｜{details}")
             else:

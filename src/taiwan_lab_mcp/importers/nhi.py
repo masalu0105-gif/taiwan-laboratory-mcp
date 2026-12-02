@@ -184,7 +184,10 @@ def parse_nhi_csv(payload: bytes) -> NHIParseResult:
         raise NHIImportError("ZERO_ROWS")
     by_period = sorted(rows, key=lambda row: (row.code_normalized, row.effective_start))
     for older, newer in zip(by_period, by_period[1:]):
-        if older.code_normalized == newer.code_normalized and older.effective_end >= newer.effective_start:
+        if (
+            older.code_normalized == newer.code_normalized
+            and older.effective_end >= newer.effective_start
+        ):
             raise NHIImportError(
                 "DUPLICATE_LOGICAL_KEY",
                 f"{newer.code_raw}: overlapping periods in source rows "
@@ -757,7 +760,10 @@ def build_nhi_snapshot(
         ],
         "transform": {
             "application_build_sha256": application_build_hash,
-            "parser": {"version": NHI_PARSER_VERSION, "bundle_sha256": sha256_json(list(NHI_COLUMNS))},
+            "parser": {
+                "version": NHI_PARSER_VERSION,
+                "bundle_sha256": sha256_json(list(NHI_COLUMNS)),
+            },
             "schema": {"version": "nhi-7-v1", "bundle_sha256": sha256_json(list(NHI_COLUMNS))},
             "normalization": {
                 "version": "text-v1",

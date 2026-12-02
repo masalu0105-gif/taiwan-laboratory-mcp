@@ -371,18 +371,29 @@ def test_period_diff_keeps_all_official_periods_and_unique_code_counts():
     assert [r["points_raw"] for r in diff["added_periods"]] == ["040"]
     assert [r["points_raw"] for r in diff["removed_periods"]] == ["010"]
     changes = diff["changed_periods"]
-    assert [(r["after"]["effective_start_raw"], r["before"]["points_raw"], r["after"]["points_raw"])
-            for r in changes] == [("20250101", "020", "021"), ("20260101", "030", "031")]
+    assert [
+        (r["after"]["effective_start_raw"], r["before"]["points_raw"], r["after"]["points_raw"])
+        for r in changes
+    ] == [("20250101", "020", "021"), ("20260101", "030", "031")]
     assert changes[1]["fields"] == ["健保支付點數", "生效迄日"]
     assert changes[1]["before"]["source_row_sha256"] != changes[1]["after"]["source_row_sha256"]
-    assert diff["changed"] == [{"code": "09006C", "fields": ["健保支付點數", "生效起日", "生效迄日"]}]
+    assert diff["changed"] == [
+        {"code": "09006C", "fields": ["健保支付點數", "生效起日", "生效迄日"]}
+    ]
     markdown = _diff_summary_markdown(diff, checked_at="2026-12-01T16:15:00Z", serving_id="old")
     assert "2026-12-02 00:15:00" in markdown
-    for text in ("20260701 至 29101231｜040 點", "20240101 至 20241231｜010 點",
-                 "020 → 021", "030 → 031", "29101231 → 20260630"):
+    for text in (
+        "20260701 至 29101231｜040 點",
+        "20240101 至 20241231｜010 點",
+        "020 → 021",
+        "030 → 031",
+        "29101231 → 20260630",
+    ):
         assert text in markdown
     reordered = _nhi_upstream_diff(_csv(old_rows), _csv(list(reversed(old_rows))))
-    assert all(not reordered[key] for key in ("added_periods", "removed_periods", "changed_periods"))
+    assert all(
+        not reordered[key] for key in ("added_periods", "removed_periods", "changed_periods")
+    )
 
 
 def test_upstream_check_changed_file_keeps_serving_and_reports_diff(tmp_path, monkeypatch):

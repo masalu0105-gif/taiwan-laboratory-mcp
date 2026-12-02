@@ -351,7 +351,9 @@ def test_review_packet_rebinds_expected_warnings_to_candidate_scope_coverage(
     assert unchanged_points["changes"] == []
 
 
-def test_review_packet_binds_previous_row_to_same_start_when_code_gains_future_period(tmp_path, distribution_identity):
+def test_review_packet_binds_previous_row_to_same_start_when_code_gains_future_period(
+    tmp_path, distribution_identity
+):
     from taiwan_lab_mcp.nhi_review import prepare_nhi_review_packet
 
     data = tmp_path / "data"
@@ -367,7 +369,9 @@ def test_review_packet_binds_previous_row_to_same_start_when_code_gains_future_p
     assert selected["expected_fields"]["points"] == 10
 
 
-def test_review_packet_marks_removed_period_missing_when_later_period_survives(tmp_path, distribution_identity):
+def test_review_packet_marks_removed_period_missing_when_later_period_survives(
+    tmp_path, distribution_identity
+):
     from taiwan_lab_mcp.nhi_review import prepare_nhi_review_packet
 
     data = tmp_path / "data"

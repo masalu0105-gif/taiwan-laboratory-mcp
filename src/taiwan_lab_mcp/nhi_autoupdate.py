@@ -320,7 +320,9 @@ def run_nhi_auto_update(
         scope_bundle_bytes, _ = _packaged_rule_bundles()
         scopes = _scope_statuses(scope_bundle_bytes)
         known_codes = set(scopes)
-        known_codes.update(_normalize(values[0]) for _, values in _independent_rows(serving_payload))
+        known_codes.update(
+            _normalize(values[0]) for _, values in _independent_rows(serving_payload)
+        )
         for _, values in _independent_rows(candidate_payload):
             key = _normalize(values[0])
             if key not in known_codes:
