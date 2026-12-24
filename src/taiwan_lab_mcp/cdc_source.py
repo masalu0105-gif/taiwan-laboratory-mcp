@@ -43,7 +43,8 @@ CDC_LICENSE_URL = "https://www.cdc.gov.tw/Category/FPage/TxkBIR9agw_IBRRmvn9TcQ"
 CDC_LABS_LANDING_URL = "https://www.cdc.gov.tw/Category/Page/02d-tR1nzB8QuflX-NmM_w"
 ODS_MEDIA_TYPE = ODS_MIMETYPE.decode("ascii")
 # CDC spaced the label version on 2026-09-18 (名冊 1150918.ods); files up to 1150916 had none.
-_ROSTER_LABEL_RE = re.compile(r"^傳染病認可檢驗機構名冊\s*([0-9]{7})\.ods$")
+# CDC dropped the extension from the label on 2026-12-23 (名冊1151223); the file is still an .ods.
+_ROSTER_LABEL_RE = re.compile(r"^傳染病認可檢驗機構名冊\s*([0-9]{7})(\.ods)?$")
 _LAST_UPDATED_RE = re.compile(r"最後更新日期\s*([0-9]{4}/[0-9]{1,2}/[0-9]{1,2})")
 _FILENAME_STAR_RE = re.compile(r"filename\*\s*=\s*UTF-8''([^;]+)", re.IGNORECASE)
 _FILENAME_RE = re.compile(r'filename\s*=\s*"?([^";]+)"?', re.IGNORECASE)
@@ -91,6 +92,8 @@ def discover_cdc_labs_resource(
         match = _ROSTER_LABEL_RE.fullmatch(label)
         resource_url = urljoin(landing_url, anchor["href"])
         if match is not None and urlsplit(resource_url).path.startswith("/File/Get/"):
+            if match.group(2) is None:
+                label += ".ods"
             matches.add((label, match.group(1), resource_url))
     if not matches:
         raise FetchError("DISCOVERY_RESOURCE_MISSING")
