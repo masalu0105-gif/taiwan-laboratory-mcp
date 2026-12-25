@@ -225,6 +225,46 @@ def test_viewer_rejects_missing_ambiguous_mislabelled_or_offsite_pdfs(viewer, ex
     assert error.value.code == expected_code
 
 
+STORAGE = "https://sacdctwnprddata01.blob.core.windows.net/cdcuploads"
+
+
+def _redirect(url):
+    return _Response(302, b"", {"Location": url})
+
+
+def test_pdf_download_follows_the_redirect_to_the_cdc_storage_account(tmp_path):
+    """Seen 2026-12-25: www.cdc.gov.tw/uploads/<uuid>.pdf answers 302 to CDC's blob storage."""
+    page, manual_viewer, manual, revision_viewer, revision = _responses()
+    opener = _Opener(
+        page,
+        manual_viewer,
+        _redirect(f"{STORAGE}/{MANUAL_UUID}.pdf"),
+        manual,
+        revision_viewer,
+        _redirect(f"{STORAGE}/{REVISION_UUID}.pdf"),
+        revision,
+    )
+
+    report = _sync(tmp_path, opener)
+
+    assert report["status"] == "passed"
+    assert report["fetch"]["manual"]["final_url"] == f"{STORAGE}/{MANUAL_UUID}.pdf"
+
+
+def test_pdf_download_rejects_a_redirect_to_any_other_host(tmp_path):
+    page, manual_viewer, *_ = _responses()
+    other = STORAGE.replace("sacdctwnprddata01", "someoneelse")
+    opener = _Opener(page, manual_viewer, _redirect(f"{other}/{MANUAL_UUID}.pdf"))
+
+    assert _sync(tmp_path, opener)["error_code"] == "FETCH_HOST_NOT_ALLOWED"
+
+
+def test_pages_may_not_redirect_to_the_storage_account(tmp_path):
+    opener = _Opener(_redirect(f"{STORAGE}/page.html"))
+
+    assert _sync(tmp_path, opener)["error_code"] == "FETCH_HOST_NOT_ALLOWED"
+
+
 def test_upstream_sync_keeps_both_pdfs_and_writes_a_validation_report(tmp_path):
     page = _page()
     opener = _Opener(*_responses(page=page))

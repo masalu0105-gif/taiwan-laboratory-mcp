@@ -32,6 +32,9 @@ from .fetch import FetchedArtifact, FetchError, fetch_https_bytes
 CDC_MANUAL_SOURCE_ID = "cdc_specimen_manual"
 CDC_MANUAL_DATASET_NAME = "傳染病檢體採檢手冊"
 CDC_MANUAL_LANDING_URL = "https://www.cdc.gov.tw/Category/Page/WV_GRwCIYrWQsEVa8ctTWg"
+# Since 2026-12-25 www.cdc.gov.tw/uploads/ answers with a redirect to CDC's own storage account.
+# Only the PDF download may follow it; pages, viewers and the PDF link itself stay on CDC_HOSTS.
+CDC_PDF_DOWNLOAD_HOSTS = CDC_HOSTS | {"sacdctwnprddata01.blob.core.windows.net"}
 PDF_MEDIA_TYPE = "application/pdf"
 MAX_PDF_BYTES = 64 * 1024 * 1024
 _MAX_VIEWER_BYTES = 512 * 1024
@@ -274,10 +277,12 @@ def run_cdc_manual_upstream_sync(
     artifact_paths = None
     fetch_relative = None
 
-    def fetch(url: str, max_bytes: int, content_types: set[str]) -> FetchedArtifact:
+    def fetch(
+        url: str, max_bytes: int, content_types: set[str], hosts: frozenset[str] = CDC_HOSTS
+    ) -> FetchedArtifact:
         return fetch_https_bytes(
             url,
-            allowed_hosts=CDC_HOSTS,
+            allowed_hosts=hosts,
             max_bytes=max_bytes,
             timeout_seconds=timeout_seconds,
             max_redirects=max_redirects,
@@ -308,7 +313,10 @@ def run_cdc_manual_upstream_sync(
                 pdf_url=pdf_url,
             )
             artifacts[document["role"]] = fetch(
-                pdf_url, MAX_PDF_BYTES, {PDF_MEDIA_TYPE, "application/octet-stream"}
+                pdf_url,
+                MAX_PDF_BYTES,
+                {PDF_MEDIA_TYPE, "application/octet-stream"},
+                CDC_PDF_DOWNLOAD_HOSTS,
             )
         # Both PDFs arrived; only now does the raw revision exist.
         raw_revision_id = cdc_manual_raw_revision_id(discovery=discovery, artifacts=artifacts)
