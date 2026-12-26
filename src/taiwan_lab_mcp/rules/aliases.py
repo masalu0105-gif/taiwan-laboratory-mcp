@@ -17,14 +17,14 @@ from __future__ import annotations
 import json
 from functools import lru_cache
 from importlib.resources import files
-from typing import Any
+from typing import Any, NamedTuple
 
 from ..util import tfda_search_normalize
 
 LAB_ALIAS_RULE = "cdc_lab_alias"
 LAB_ALIAS_RULE_VERSION = "cdc-lab-alias-v1"
 DEVICE_ALIAS_RULE = "tfda_term_alias"
-DEVICE_ALIAS_RULE_VERSION = "tfda-term-alias-v2"
+DEVICE_ALIAS_RULE_VERSION = "tfda-term-alias-v3"
 # The one search that reads the licence's maker column; everything else reads names.
 MANUFACTURER_FIELDS = ("manufacturer",)
 
@@ -86,6 +86,47 @@ def _parse_multi_entries(document: Any, version: str, key: str) -> dict[str, tup
     return parsed
 
 
+class RelatedTerms(NamedTuple):
+    """Registered words near a term no licence uses, and how those devices differ from it."""
+
+    suggest: tuple[str, ...]
+    difference: str
+
+
+def _parse_related_entries(document: Any, version: str) -> dict[str, RelatedTerms]:
+    """Return term -> nearby registered words; a term belongs to one entry only."""
+
+    if not isinstance(document, dict) or document.get("rule_version") != version:
+        raise AliasRulesError(f"{version}: rule_version does not match")
+    entries = document.get("related_entries")
+    if not isinstance(entries, list) or not entries:
+        raise AliasRulesError(f"{version}: related_entries is missing or empty")
+    parsed: dict[str, RelatedTerms] = {}
+    for entry in entries:
+        try:
+            terms, suggest = entry["terms"], entry["suggest"]
+            difference = entry["difference"]
+        except (KeyError, TypeError) as exc:
+            raise AliasRulesError(f"{version}: a related entry is malformed") from exc
+        for words in (terms, suggest):
+            if (
+                not isinstance(words, list)
+                or not words
+                or any(
+                    not isinstance(word, str) or not word or word != tfda_search_normalize(word)
+                    for word in words
+                )
+            ):
+                raise AliasRulesError(f"{version}: related words must be normalized text")
+        if not isinstance(difference, str) or not difference.strip():
+            raise AliasRulesError(f"{version}: a related entry must say how the devices differ")
+        for term in terms:
+            if term in parsed or term in suggest:
+                raise AliasRulesError(f"{version}: {term!r} is listed twice")
+            parsed[term] = RelatedTerms(tuple(suggest), difference)
+    return parsed
+
+
 def _document(rule: str, version: str) -> Any:
     filename = f"v{version.rsplit('-v', 1)[1]}.json"
     resource = files("taiwan_lab_mcp").joinpath("rules", rule, filename)
@@ -112,6 +153,19 @@ def load_device_aliases() -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
     return (
         _parse_entries(document, DEVICE_ALIAS_RULE_VERSION, "manufacturer_entries"),
         _parse_multi_entries(document, DEVICE_ALIAS_RULE_VERSION, "product_entries"),
+    )
+
+
+@lru_cache(maxsize=1)
+def load_related_device_terms() -> dict[str, RelatedTerms]:
+    """Words people use for devices no licence is named after.
+
+    They are not aliases: the nearby licences are a different kind of device, so returning them
+    as the answer would be wrong. The caller mentions them next to an empty answer instead.
+    """
+
+    return _parse_related_entries(
+        _document(DEVICE_ALIAS_RULE, DEVICE_ALIAS_RULE_VERSION), DEVICE_ALIAS_RULE_VERSION
     )
 
 

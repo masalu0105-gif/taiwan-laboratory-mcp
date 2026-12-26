@@ -1,0 +1,198 @@
+"""Licence questions that found nothing in the 2026-10-31 to 2026-12-26 usage log.
+
+Three different things looked the same in the log: a brand that holds no licence, a word people
+say for a device the licences name another way, and a word for a different kind of device. Only
+the second one may return rows.
+"""
+
+from datetime import datetime, timezone
+
+import pytest
+from test_search_recall import _row, _zip_bytes
+
+from taiwan_lab_mcp.adapters.tfda import TERM_INTERSECTION_WARNING, TFDAAdapter
+from taiwan_lab_mcp.config import DataContext
+from taiwan_lab_mcp.importers.tfda import build_tfda_snapshot
+from taiwan_lab_mcp.rules.aliases import (
+    DEVICE_ALIAS_RULE_VERSION,
+    AliasRulesError,
+    _parse_related_entries,
+    apply_device_aliases,
+    load_device_aliases,
+    load_related_device_terms,
+)
+
+PRESSURE = "衛部醫器輸壹登字第040001號"
+PLATFORM = "衛部醫器輸壹登字第040002號"
+INSOLE = "衛部醫器製壹登字第040003號"
+FOOT_PRESSURE_WORDS = (
+    "足壓",
+    "足壓計",
+    "足壓板",
+    "足壓墊",
+    "足壓檢測儀",
+    "足壓分析儀",
+    "足底壓力計",
+    "足底壓力板",
+    "足底壓力分析儀",
+    "腳底壓力",
+    "plantar pressure",
+)
+
+
+def _adapter(tmp_path, rows):
+    build_tfda_snapshot(_zip_bytes(rows), tmp_path)
+    when = datetime(2026, 9, 14, 17, 0, tzinfo=timezone.utc)
+    return TFDAAdapter(
+        DataContext(mode="official_snapshot", data_root=tmp_path, clock=lambda: when)
+    )
+
+
+@pytest.fixture
+def feet(tmp_path):
+    physical = {"醫器主類別一": "O 物理醫學科學", "醫器次類別一": "O.1575 測力板"}
+    return _adapter(
+        tmp_path,
+        [
+            _row(
+                許可證字號=PRESSURE,
+                中文品名="合成足底壓力檢測儀",
+                英文品名="Synthetic Foot Platform",
+                **physical,
+            ),
+            _row(
+                許可證字號=PLATFORM,
+                中文品名="合成測力板",
+                英文品名="Synthetic Force Platform",
+                **physical,
+            ),
+            _row(
+                許可證字號=INSOLE,
+                中文品名="合成醫用鞋墊",
+                英文品名="Synthetic Foot Insole",
+                醫器主類別一="J 一般醫院及個人使用裝置",
+                醫器次類別一="J.6280 醫用鞋墊",
+            ),
+        ],
+    )
+
+
+def _licenses(result):
+    return {item.record.license_no_raw for item in result.items}
+
+
+def _suggestions(result):
+    return [note for note in result.notes if "可改查" in note]
+
+
+@pytest.mark.parametrize("word", FOOT_PRESSURE_WORDS)
+def test_foot_pressure_words_find_the_registered_name(feet, word):
+    result = feet.list_matching_license_records(word)
+
+    assert result.result_status == "ok"
+    assert _licenses(result) == {PRESSURE}
+    assert result.items[0].record.name_zh_raw == "合成足底壓力檢測儀"
+    assert result.items[0].record.matched_by == ["name_zh"]
+    assert _suggestions(result) == []
+
+
+def test_every_foot_pressure_alias_is_locked_and_the_v2_entries_are_kept():
+    makers, products = load_device_aliases()
+    assert {alias for alias, queries in products.items() if queries == ("足底壓力",)} == set(
+        FOOT_PRESSURE_WORDS
+    )
+    assert set(makers) == {"亞培", "羅氏", "西門子", "貝克曼", "賽默飛", "希森美康"}
+    assert set(products) - set(FOOT_PRESSURE_WORDS) == {
+        "新冠",
+        "新冠肺炎",
+        "武漢肺炎",
+        "嚴重特殊傳染性肺炎",
+    }
+
+
+@pytest.mark.parametrize(
+    "word", ["足部掃描器", "足底掃描儀", "Foot Scanner", "foot plantar scanner"]
+)
+def test_a_foot_scanner_stays_not_found_and_names_the_nearby_words(feet, word):
+    """A pressure platform is not an optical scanner, so its licence must not be the answer."""
+
+    result = feet.list_matching_license_records(word)
+
+    assert result.result_status == "not_found"
+    assert result.total_matches == 0
+    assert result.items == []
+    (note,) = _suggestions(result)
+    assert "「足底壓力」（1 列）" in note
+    assert "「測力板」（2 列）" in note
+    assert "不可當成同一種產品" in note
+
+
+def test_nearby_words_are_only_named_when_they_have_rows(tmp_path):
+    adapter = _adapter(tmp_path, [_row(許可證字號=INSOLE, 中文品名="合成醫用鞋墊")])
+
+    assert _suggestions(adapter.list_matching_license_records("足部掃描器")) == []
+
+
+def test_filters_makers_and_real_hits_do_not_get_the_nearby_words(feet, tmp_path_factory):
+    assert _suggestions(feet.list_matching_license_records("足部掃描器", main_category="A")) == []
+    assert (
+        _suggestions(feet.list_matching_license_records("足部掃描器", ivd_scope="included")) == []
+    )
+    assert _suggestions(feet.find_manufacturer("足部掃描器")) == []
+
+    registered = _adapter(
+        tmp_path_factory.mktemp("registered"),
+        [
+            _row(許可證字號=PLATFORM, 中文品名="合成足部掃描器"),
+            _row(許可證字號=PRESSURE, 中文品名="合成足底壓力檢測儀"),
+        ],
+    )
+    found = registered.list_matching_license_records("足部掃描器")
+    assert _licenses(found) == {PLATFORM}
+    assert _suggestions(found) == []
+
+
+@pytest.mark.parametrize("query", ["synthbrand3d", "synthbrand3d foot", "synthbrand foot platform"])
+def test_an_unregistered_brand_is_not_answered_with_somebody_elses_licence(feet, query):
+    """「foot」 alone matches rows here; the brand word matching nothing must still win."""
+
+    assert feet.list_matching_license_records("foot").total_matches == 2
+    result = feet.list_matching_license_records(query)
+
+    assert result.result_status == "not_found"
+    assert result.total_matches == 0
+    assert TERM_INTERSECTION_WARNING not in result.warnings
+    assert _suggestions(result) == []
+
+
+def test_a_scanner_word_is_never_an_alias():
+    related = load_related_device_terms()
+    products = load_device_aliases()[1]
+    assert related
+    for term, entry in related.items():
+        assert term not in products
+        assert apply_device_aliases(term, fields=("name_zh", "name_en")) == (term,)
+        assert entry.suggest
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"rule_version": "wrong"},
+        {"related_entries": []},
+        {"related_entries": [{"terms": ["a"], "suggest": ["b"]}]},
+        {"related_entries": [{"terms": ["A"], "suggest": ["b"], "difference": "x"}]},
+        {"related_entries": [{"terms": ["a"], "suggest": [], "difference": "x"}]},
+        {"related_entries": [{"terms": ["a"], "suggest": ["b"], "difference": " "}]},
+        {"related_entries": [{"terms": ["a", "a"], "suggest": ["b"], "difference": "x"}]},
+        {"related_entries": [{"terms": ["a"], "suggest": ["a"], "difference": "x"}]},
+    ],
+)
+def test_a_broken_related_table_stops_the_query(change):
+    good = {
+        "rule_version": DEVICE_ALIAS_RULE_VERSION,
+        "related_entries": [{"terms": ["a"], "suggest": ["b"], "difference": "x"}],
+    }
+    assert _parse_related_entries(good, DEVICE_ALIAS_RULE_VERSION)["a"].suggest == ("b",)
+    with pytest.raises(AliasRulesError):
+        _parse_related_entries({**good, **change}, DEVICE_ALIAS_RULE_VERSION)

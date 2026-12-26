@@ -25,6 +25,7 @@ from ..models import (
     TFDASearchRecord,
     ToolResult,
 )
+from ..rules.aliases import load_related_device_terms
 from ..rules.tfda import TemporalEvaluation, load_ivd_registry
 from ..sources import TFDA_DEVICE
 from ..tfda_store import (
@@ -146,6 +147,25 @@ def _with_fallback_warning(warnings: list[str] | None, hit: SearchHit) -> list[s
     if hit.fallback and TERM_INTERSECTION_WARNING not in merged:
         merged.append(TERM_INTERSECTION_WARNING)
     return merged or None
+
+
+def _related_terms_note(connection: sqlite3.Connection, search: SearchRequest) -> str | None:
+    """Nearby registered words for an empty answer, with the rows each one has right now."""
+
+    if search.ivd_scopes is not None or search.main_category is not None:
+        # A filter can empty an answer by itself, so the words may not be the reason.
+        return None
+    related = load_related_device_terms().get(search.original_query)
+    if related is None:
+        return None
+    counts = [
+        (word, search_rows(connection, replace(search, query=word, limit=1, offset=0)).total)
+        for word in related.suggest
+    ]
+    found = "、".join(f"「{word}」（{total} 列）" for word, total in counts if total)
+    if not found:
+        return None
+    return f"許可證沒有用這個名稱登記的品名。相近但不同的器材可改查：{found}。{related.difference}"
 
 
 def _summary_record(
@@ -289,6 +309,12 @@ class TFDAAdapter:
             return source
         with closing(source.connect()) as connection:
             hit = search_rows(connection, search)
+            related = None
+            if hit.total == 0 and not search.rank_by_manufacturer:
+                related = _related_terms_note(connection, search)
+        notes = list(extra.pop("notes", None) or [])
+        if related:
+            notes.append(related)
         return self._respond(
             operation,
             request,
@@ -298,7 +324,7 @@ class TFDAAdapter:
             lambda row, evaluation: _summary_record(row, _matched(row, hit, search), evaluation),
             limit=search.limit,
             offset=search.offset,
-            notes=_with_fallback_note(extra.pop("notes", None), hit),
+            notes=_with_fallback_note(notes, hit),
             warnings=_with_fallback_warning(extra.pop("warnings", None), hit),
             **extra,
         )
