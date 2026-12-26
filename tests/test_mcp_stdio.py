@@ -11,6 +11,20 @@ from mcp import Client
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
 
+def _without_titles(schema):
+    """Schema minus its generated titles: mcp 2.4 stopped sending them for most fields."""
+
+    if isinstance(schema, dict):
+        return {
+            key: _without_titles(value)
+            for key, value in schema.items()
+            if not (key == "title" and isinstance(value, str))
+        }
+    if isinstance(schema, list):
+        return [_without_titles(value) for value in schema]
+    return schema
+
+
 def test_sdd_api_01_public_contract_resource_matches_discovery():
     from taiwan_lab_mcp.contracts import load_public_contract, operation_spec, response_schema
     from taiwan_lab_mcp.server import mcp
@@ -52,7 +66,9 @@ def test_sdd_api_01_public_contract_resource_matches_discovery():
             actual_request_schema["required"] = tool.input_schema["required"]
         assert actual_request_schema == spec["request_schema"]
         assert actual_request_schema == expected_request_schema
-        assert tool.output_schema == response_schema(operation["response_schema"])
+        assert _without_titles(tool.output_schema) == _without_titles(
+            response_schema(operation["response_schema"])
+        )
         for safety_key in operation["safety"]:
             assert f"{safety_key}=true" in (tool.description or "")
 

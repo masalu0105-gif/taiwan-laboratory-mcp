@@ -187,6 +187,21 @@ def test_discover_accepts_a_space_before_the_roster_version():
     assert discovery["resource_url"] == ROSTER_URL
 
 
+def test_discover_accepts_a_roster_label_without_the_extension():
+    """CDC dropped .ods from the label on 2026-12-23: 傳染病認可檢驗機構名冊1151223."""
+    from taiwan_lab_mcp.cdc_source import discover_cdc_labs_resource
+
+    bare_label = "傳染病認可檢驗機構名冊1151223"
+    page = _page(SHARED_LINK, ROSTER_LINK.replace(LABEL, bare_label), TEACHING_LINK)
+
+    discovery = discover_cdc_labs_resource(page, landing_url=LANDING)
+
+    # The downloaded filename still ends in .ods and is compared with this label.
+    assert discovery["attachment_label"] == bare_label + ".ods"
+    assert discovery["roster_version_raw"] == "1151223"
+    assert discovery["resource_url"] == ROSTER_URL
+
+
 @pytest.mark.parametrize(
     ("links", "expected_code"),
     [
