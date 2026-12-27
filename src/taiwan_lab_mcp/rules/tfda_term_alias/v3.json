@@ -1,0 +1,125 @@
+{
+  "rule_version": "tfda-term-alias-v3",
+  "source_id": "tfda_devices",
+  "status": "expanded",
+  "note": "Owner 2026-09-22 authorized multi-keyword union. manufacturer_entries remain one-to-one because they query one manufacturer column. product_entries expand a spoken term into every observed source wording; SQL returns each source row once even when it matches multiple variants. v3 adds the foot-pressure wordings, and related_entries: words for a different kind of device than any licence names. Those never change a search; an empty answer only lists the nearby registered words and how many rows each one has.",
+  "reviewer_note": "The COVID aliases query 新型冠狀病毒, SARS-CoV-2 and COVID-19 together. Priority is deterministic, results retain the source wording, and the union must be rechecked when the official dataset changes. The foot-pressure aliases were measured against the 2026-12-22 build (105,446 rows): each one found 0 rows before and the 5 rows named 足底壓力 after. Unregistered brand names are not aliases; an empty answer is the right answer for them.",
+  "manufacturer_entries": [
+    {"alias": "亞培", "query": "abbott", "typed_as": "亞培", "reads_as": "Abbott"},
+    {"alias": "羅氏", "query": "roche", "typed_as": "羅氏", "reads_as": "Roche"},
+    {"alias": "西門子", "query": "siemens", "typed_as": "西門子", "reads_as": "Siemens"},
+    {"alias": "貝克曼", "query": "beckman", "typed_as": "貝克曼", "reads_as": "Beckman"},
+    {"alias": "賽默飛", "query": "thermo", "typed_as": "賽默飛", "reads_as": "Thermo"},
+    {"alias": "希森美康", "query": "sysmex", "typed_as": "希森美康", "reads_as": "Sysmex"}
+  ],
+  "product_entries": [
+    {
+      "alias": "新冠",
+      "queries": ["新型冠狀病毒", "sars-cov-2", "covid-19"],
+      "typed_as": "新冠",
+      "reads_as": ["新型冠狀病毒", "SARS-CoV-2", "COVID-19"]
+    },
+    {
+      "alias": "新冠肺炎",
+      "queries": ["新型冠狀病毒", "sars-cov-2", "covid-19"],
+      "typed_as": "新冠肺炎",
+      "reads_as": ["新型冠狀病毒", "SARS-CoV-2", "COVID-19"]
+    },
+    {
+      "alias": "武漢肺炎",
+      "queries": ["新型冠狀病毒", "sars-cov-2", "covid-19"],
+      "typed_as": "武漢肺炎",
+      "reads_as": ["新型冠狀病毒", "SARS-CoV-2", "COVID-19"]
+    },
+    {
+      "alias": "嚴重特殊傳染性肺炎",
+      "queries": ["新型冠狀病毒", "sars-cov-2", "covid-19"],
+      "typed_as": "嚴重特殊傳染性肺炎",
+      "reads_as": ["新型冠狀病毒", "SARS-CoV-2", "COVID-19"]
+    },
+    {
+      "alias": "足壓",
+      "queries": ["足底壓力"],
+      "typed_as": "足壓",
+      "reads_as": ["足底壓力"]
+    },
+    {
+      "alias": "足壓計",
+      "queries": ["足底壓力"],
+      "typed_as": "足壓計",
+      "reads_as": ["足底壓力"]
+    },
+    {
+      "alias": "足壓板",
+      "queries": ["足底壓力"],
+      "typed_as": "足壓板",
+      "reads_as": ["足底壓力"]
+    },
+    {
+      "alias": "足壓墊",
+      "queries": ["足底壓力"],
+      "typed_as": "足壓墊",
+      "reads_as": ["足底壓力"]
+    },
+    {
+      "alias": "足壓檢測儀",
+      "queries": ["足底壓力"],
+      "typed_as": "足壓檢測儀",
+      "reads_as": ["足底壓力"]
+    },
+    {
+      "alias": "足壓分析儀",
+      "queries": ["足底壓力"],
+      "typed_as": "足壓分析儀",
+      "reads_as": ["足底壓力"]
+    },
+    {
+      "alias": "足底壓力計",
+      "queries": ["足底壓力"],
+      "typed_as": "足底壓力計",
+      "reads_as": ["足底壓力"]
+    },
+    {
+      "alias": "足底壓力板",
+      "queries": ["足底壓力"],
+      "typed_as": "足底壓力板",
+      "reads_as": ["足底壓力"]
+    },
+    {
+      "alias": "足底壓力分析儀",
+      "queries": ["足底壓力"],
+      "typed_as": "足底壓力分析儀",
+      "reads_as": ["足底壓力"]
+    },
+    {
+      "alias": "腳底壓力",
+      "queries": ["足底壓力"],
+      "typed_as": "腳底壓力",
+      "reads_as": ["足底壓力"]
+    },
+    {
+      "alias": "plantar pressure",
+      "queries": ["足底壓力"],
+      "typed_as": "plantar pressure",
+      "reads_as": ["足底壓力"]
+    }
+  ],
+  "related_entries": [
+    {
+      "terms": [
+        "足部掃描",
+        "足部掃描器",
+        "足部掃描儀",
+        "足底掃描",
+        "足底掃描器",
+        "足底掃描儀",
+        "foot scanner",
+        "foot plantar scanner",
+        "plantar scanner",
+        "3d foot scanner"
+      ],
+      "suggest": ["足底壓力", "測力板"],
+      "difference": "這些器材量的是壓力，和用影像掃描足部外形的器材不同，不可當成同一種產品。"
+    }
+  ]
+}

@@ -66,7 +66,7 @@ Grok VM 上沒有 cron 也沒有 systemd（PID 1 是 `tini`），排程沿用旁
 
 ### TFDA 新冠別名會查三種來源寫法
 
-owner 2026-09-22 核准多關鍵字聯集。`tfda-term-alias-v2` 會把「新冠」「新冠肺炎」「武漢肺炎」「嚴重特殊傳染性肺炎」展開成「新型冠狀病毒」「SARS-CoV-2」「COVID-19」三個查詢詞；同一來源列只回一次，排序使用所有變體的最佳 match tier，再沿用既有許可證字號與來源列順序。
+owner 2026-09-22 核准多關鍵字聯集。`tfda-term-alias-v2` 會把「新冠」「新冠肺炎」「武漢肺炎」「嚴重特殊傳染性肺炎」展開成「新型冠狀病毒」「SARS-CoV-2」「COVID-19」三個查詢詞；同一來源列只回一次，排序使用所有變體的最佳 match tier，再沿用既有許可證字號與來源列順序。2026-12-27 起現行規則是 `tfda-term-alias-v3`：這四個別名原樣沿用，另加足壓的 11 個講法與「相近登記用語」提示，細節見 `docs/implementation-notes.md`。
 
 ### 建置後要明確驗證 fresh archives
 
