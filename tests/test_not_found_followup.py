@@ -5,14 +5,16 @@ say for a device the licences name another way, and a word for a different kind 
 the second one may return rows.
 """
 
+import csv
+import io
+import zipfile
 from datetime import datetime, timezone
 
 import pytest
-from test_search_recall import _row, _zip_bytes
 
 from taiwan_lab_mcp.adapters.tfda import TERM_INTERSECTION_WARNING, TFDAAdapter
 from taiwan_lab_mcp.config import DataContext
-from taiwan_lab_mcp.importers.tfda import build_tfda_snapshot
+from taiwan_lab_mcp.importers.tfda import TFDA_COLUMNS, build_tfda_snapshot
 from taiwan_lab_mcp.rules.aliases import (
     DEVICE_ALIAS_RULE_VERSION,
     AliasRulesError,
@@ -39,6 +41,40 @@ FOOT_PRESSURE_WORDS = (
     "腳底壓力",
     "plantar pressure",
 )
+
+
+def _row(**values):
+    # Kept in this file: the installed-wheel check imports each test module on its own.
+    base = dict.fromkeys(TFDA_COLUMNS, "")
+    base.update(
+        {
+            "有效日期": "2027/01/31",
+            "發證日期": "2020/01/01",
+            "許可證種類": "09",
+            "醫療器材級數": "2",
+            "申請商名稱": "合成申請商股份有限公司",
+            "申請商統一編號": "00012345",
+            "製造商名稱": "Synthetic Maker One",
+            "製造廠廠址": "1 Test Road",
+            "製造廠國別": "JP",
+            "異動日期": "2026/09/10",
+            "醫器主類別一": "B 血液學及病理學",
+            "醫器次類別一": "B.9225 合成品項",
+        }
+    )
+    base.update(values)
+    return [base[name] for name in TFDA_COLUMNS]
+
+
+def _zip_bytes(rows):
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer, lineterminator="\r\n")
+    writer.writerow(list(TFDA_COLUMNS))
+    writer.writerows(rows)
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as handle:
+        handle.writestr("68_2.csv", (chr(0xFEFF) + buffer.getvalue()).encode("utf-8"))
+    return archive.getvalue()
 
 
 def _adapter(tmp_path, rows):
