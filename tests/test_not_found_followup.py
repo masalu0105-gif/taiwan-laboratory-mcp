@@ -20,6 +20,7 @@ from taiwan_lab_mcp.rules.aliases import (
     apply_device_aliases,
     load_device_aliases,
     load_related_device_terms,
+    related_device_terms,
 )
 
 PRESSURE = "衛部醫器輸壹登字第040001號"
@@ -111,7 +112,16 @@ def test_every_foot_pressure_alias_is_locked_and_the_v2_entries_are_kept():
 
 
 @pytest.mark.parametrize(
-    "word", ["足部掃描器", "足底掃描儀", "Foot Scanner", "foot plantar scanner"]
+    "word",
+    [
+        "足部掃描器",
+        "足底掃描儀",
+        "Foot Scanner",
+        "foot plantar scanner",
+        "足部 掃描器",
+        "foot-scanner",
+        "3D Foot  Scanner",
+    ],
 )
 def test_a_foot_scanner_stays_not_found_and_names_the_nearby_words(feet, word):
     """A pressure platform is not an optical scanner, so its licence must not be the answer."""
@@ -152,6 +162,30 @@ def test_filters_makers_and_real_hits_do_not_get_the_nearby_words(feet, tmp_path
     assert _suggestions(found) == []
 
 
+def test_another_device_carrying_both_words_is_shown_with_the_nearby_words(tmp_path):
+    """A scanner with a foot switch is not a foot scanner; the rows come back with the note."""
+
+    adapter = _adapter(
+        tmp_path,
+        [
+            _row(
+                許可證字號=PLATFORM,
+                中文品名="合成超音波掃描儀",
+                英文品名="Synthetic Scanner With Foot Switch",
+            ),
+            _row(許可證字號=PRESSURE, 中文品名="合成足底壓力檢測儀"),
+        ],
+    )
+
+    result = adapter.list_matching_license_records("foot scanner")
+
+    assert _licenses(result) == {PLATFORM}
+    assert TERM_INTERSECTION_WARNING in result.warnings
+    (note,) = _suggestions(result)
+    assert "「足底壓力」（1 列）" in note
+    assert "不可當成同一種產品" in note
+
+
 @pytest.mark.parametrize("query", ["synthbrand3d", "synthbrand3d foot", "synthbrand foot platform"])
 def test_an_unregistered_brand_is_not_answered_with_somebody_elses_licence(feet, query):
     """「foot」 alone matches rows here; the brand word matching nothing must still win."""
@@ -163,6 +197,14 @@ def test_an_unregistered_brand_is_not_answered_with_somebody_elses_licence(feet,
     assert result.total_matches == 0
     assert TERM_INTERSECTION_WARNING not in result.warnings
     assert _suggestions(result) == []
+
+
+def test_spacing_and_hyphens_do_not_hide_a_listed_term():
+    listed = related_device_terms("足部掃描器")
+    assert listed is not None
+    for query in ("足部 掃描器", "foot-scanner", "FOOT SCANNER", "foot_scanner"):
+        assert related_device_terms(query) == listed
+    assert related_device_terms("足部掃描器廠牌") is None
 
 
 def test_a_scanner_word_is_never_an_alias():
@@ -186,6 +228,8 @@ def test_a_scanner_word_is_never_an_alias():
         {"related_entries": [{"terms": ["a"], "suggest": ["b"], "difference": " "}]},
         {"related_entries": [{"terms": ["a", "a"], "suggest": ["b"], "difference": "x"}]},
         {"related_entries": [{"terms": ["a"], "suggest": ["a"], "difference": "x"}]},
+        {"related_entries": [{"terms": ["a b", "a-b"], "suggest": ["c"], "difference": "x"}]},
+        {"related_entries": [{"terms": ["a"], "suggest": ["b", "b"], "difference": "x"}]},
     ],
 )
 def test_a_broken_related_table_stops_the_query(change):
@@ -196,3 +240,30 @@ def test_a_broken_related_table_stops_the_query(change):
     assert _parse_related_entries(good, DEVICE_ALIAS_RULE_VERSION)["a"].suggest == ("b",)
     with pytest.raises(AliasRulesError):
         _parse_related_entries({**good, **change}, DEVICE_ALIAS_RULE_VERSION)
+
+
+def test_a_related_term_may_not_also_be_a_product_alias():
+    good = {
+        "rule_version": DEVICE_ALIAS_RULE_VERSION,
+        "related_entries": [{"terms": ["a b"], "suggest": ["c"], "difference": "x"}],
+    }
+    assert _parse_related_entries(good, DEVICE_ALIAS_RULE_VERSION, {"d"})
+    with pytest.raises(AliasRulesError):
+        _parse_related_entries(good, DEVICE_ALIAS_RULE_VERSION, {"a-b"})
+
+
+def test_a_broken_related_table_stops_every_search_not_only_the_empty_ones(monkeypatch):
+    from taiwan_lab_mcp.rules import aliases
+
+    document = aliases._document(aliases.DEVICE_ALIAS_RULE, DEVICE_ALIAS_RULE_VERSION)
+    broken = {key: value for key, value in document.items() if key != "related_entries"}
+    monkeypatch.setattr(aliases, "_document", lambda rule, version: broken)
+    load_device_aliases.cache_clear()
+    try:
+        with pytest.raises(AliasRulesError):
+            load_device_aliases()
+    finally:
+        monkeypatch.undo()
+        load_device_aliases.cache_clear()
+        load_related_device_terms.cache_clear()
+    assert load_device_aliases()[1]

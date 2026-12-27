@@ -15,6 +15,8 @@ what a question finds, never what an answer says.
 from __future__ import annotations
 
 import json
+import re
+from collections.abc import Collection
 from functools import lru_cache
 from importlib.resources import files
 from typing import Any, NamedTuple
@@ -86,6 +88,15 @@ def _parse_multi_entries(document: Any, version: str, key: str) -> dict[str, tup
     return parsed
 
 
+_RELATED_FOLD = re.compile(r"[\s\-_\u2010-\u2015]+")
+
+
+def related_key(text: str) -> str:
+    """Fold spacing and hyphens, so 「足部 掃描器」 and 「foot-scanner」 read as the listed term."""
+
+    return _RELATED_FOLD.sub("", tfda_search_normalize(text))
+
+
 class RelatedTerms(NamedTuple):
     """Registered words near a term no licence uses, and how those devices differ from it."""
 
@@ -93,14 +104,21 @@ class RelatedTerms(NamedTuple):
     difference: str
 
 
-def _parse_related_entries(document: Any, version: str) -> dict[str, RelatedTerms]:
-    """Return term -> nearby registered words; a term belongs to one entry only."""
+def _parse_related_entries(
+    document: Any, version: str, product_aliases: Collection[str] = ()
+) -> dict[str, RelatedTerms]:
+    """Return folded term -> nearby registered words; a term belongs to one entry only.
+
+    A term that is also a product alias is refused: the alias would answer with the nearby
+    licences, which is the wrong product, and the note would never be reached.
+    """
 
     if not isinstance(document, dict) or document.get("rule_version") != version:
         raise AliasRulesError(f"{version}: rule_version does not match")
     entries = document.get("related_entries")
     if not isinstance(entries, list) or not entries:
         raise AliasRulesError(f"{version}: related_entries is missing or empty")
+    aliases = {related_key(alias) for alias in product_aliases}
     parsed: dict[str, RelatedTerms] = {}
     for entry in entries:
         try:
@@ -120,10 +138,15 @@ def _parse_related_entries(document: Any, version: str) -> dict[str, RelatedTerm
                 raise AliasRulesError(f"{version}: related words must be normalized text")
         if not isinstance(difference, str) or not difference.strip():
             raise AliasRulesError(f"{version}: a related entry must say how the devices differ")
+        if len(set(suggest)) != len(suggest):
+            raise AliasRulesError(f"{version}: a related entry repeats a suggested word")
         for term in terms:
-            if term in parsed or term in suggest:
+            key = related_key(term)
+            if key in parsed or term in suggest:
                 raise AliasRulesError(f"{version}: {term!r} is listed twice")
-            parsed[term] = RelatedTerms(tuple(suggest), difference)
+            if key in aliases:
+                raise AliasRulesError(f"{version}: {term!r} is also a product alias")
+            parsed[key] = RelatedTerms(tuple(suggest), difference)
     return parsed
 
 
@@ -150,10 +173,11 @@ def load_device_aliases() -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
     """Maker names and product words, kept apart because they read different columns."""
 
     document = _document(DEVICE_ALIAS_RULE, DEVICE_ALIAS_RULE_VERSION)
-    return (
-        _parse_entries(document, DEVICE_ALIAS_RULE_VERSION, "manufacturer_entries"),
-        _parse_multi_entries(document, DEVICE_ALIAS_RULE_VERSION, "product_entries"),
-    )
+    makers = _parse_entries(document, DEVICE_ALIAS_RULE_VERSION, "manufacturer_entries")
+    products = _parse_multi_entries(document, DEVICE_ALIAS_RULE_VERSION, "product_entries")
+    # Read here too, so a broken related table stops every search and not only the empty ones.
+    _parse_related_entries(document, DEVICE_ALIAS_RULE_VERSION, products)
+    return makers, products
 
 
 @lru_cache(maxsize=1)
@@ -165,8 +189,16 @@ def load_related_device_terms() -> dict[str, RelatedTerms]:
     """
 
     return _parse_related_entries(
-        _document(DEVICE_ALIAS_RULE, DEVICE_ALIAS_RULE_VERSION), DEVICE_ALIAS_RULE_VERSION
+        _document(DEVICE_ALIAS_RULE, DEVICE_ALIAS_RULE_VERSION),
+        DEVICE_ALIAS_RULE_VERSION,
+        load_device_aliases()[1],
     )
+
+
+def related_device_terms(query: str) -> RelatedTerms | None:
+    """The nearby registered words for a query, however it was spaced or hyphenated."""
+
+    return load_related_device_terms().get(related_key(query))
 
 
 def apply_lab_aliases(words: list[str]) -> list[str]:

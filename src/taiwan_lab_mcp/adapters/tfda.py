@@ -25,7 +25,7 @@ from ..models import (
     TFDASearchRecord,
     ToolResult,
 )
-from ..rules.aliases import load_related_device_terms
+from ..rules.aliases import related_device_terms
 from ..rules.tfda import TemporalEvaluation, load_ivd_registry
 from ..sources import TFDA_DEVICE
 from ..tfda_store import (
@@ -150,12 +150,19 @@ def _with_fallback_warning(warnings: list[str] | None, hit: SearchHit) -> list[s
 
 
 def _related_terms_note(connection: sqlite3.Connection, search: SearchRequest) -> str | None:
-    """Nearby registered words for an empty answer, with the rows each one has right now."""
+    """Nearby registered words for a term no licence is named after.
 
-    if search.ivd_scopes is not None or search.main_category is not None:
+    The number beside each word is what asking this same tool for that word returns right now.
+    """
+
+    if (
+        search.ivd_scopes is not None
+        or search.main_category is not None
+        or search.manufacturer is not None
+    ):
         # A filter can empty an answer by itself, so the words may not be the reason.
         return None
-    related = load_related_device_terms().get(search.original_query)
+    related = related_device_terms(search.original_query)
     if related is None:
         return None
     counts = [
@@ -310,7 +317,9 @@ class TFDAAdapter:
         with closing(source.connect()) as connection:
             hit = search_rows(connection, search)
             related = None
-            if hit.total == 0 and not search.rank_by_manufacturer:
+            # The word-by-word fallback can find another device that happens to carry every word
+            # of the term (a scanner with a foot switch), so those rows get the note as well.
+            if (hit.total == 0 or hit.fallback) and not search.rank_by_manufacturer:
                 related = _related_terms_note(connection, search)
         notes = list(extra.pop("notes", None) or [])
         if related:
